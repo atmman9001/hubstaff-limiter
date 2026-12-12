@@ -10,7 +10,7 @@ function monitor(t: TestContext, saved: ReturnType<typeof session>, options: Opt
 
 test('counts work before and after a pause and ignores another project', async (t) => {
   const saved = session({ limit: 10 })
-  const nextTick = () => cli.setTime(Date.now() + 5000)
+  const nextTick = () => cli.setTime(Date.now() + 1_000)
   const cli = monitor(t, saved, {
     replies: [
       ['status', status('1:00:00')], ['status', status('1:00:03', false)],
@@ -31,7 +31,7 @@ test('counts work before and after a pause and ignores another project', async (
     `${project.name} | 0:00:10 / 0:00:10 | Remaining 0:00:00`,
   ])
   assert.deepEqual(cli.read()[project.id], {
-    ...saved, worked: 10, last: { day, total: 3610 }, lastMonitoredAt: now + 30_000, finished: true,
+    ...saved, worked: 10, last: { day, total: 3610 }, lastMonitoredAt: now + 6_000, finished: true,
   })
 })
 
@@ -149,11 +149,11 @@ test('exits cleanly if the polling iterator closes while the session is open', a
   const saved = session({ last: { day, total: 29 } })
   const cli = monitor(t, saved, {
     replies: [['status', status('0:00:30')], ['status', status('0:00:32')]],
-    ticks: [() => cli.setTime(now + 5000), 'end'],
+    ticks: [() => cli.setTime(now + 1_000), 'end'],
   })
   await cli.run()
   assert.deepEqual(cli.read()[project.id], {
-    ...saved, worked: 3, last: { day, total: 32 }, lastMonitoredAt: now + 5000,
+    ...saved, worked: 3, last: { day, total: 32 }, lastMonitoredAt: now + 1_000,
   })
   assert.equal(cli.log.mock.callCount(), 0)
 })

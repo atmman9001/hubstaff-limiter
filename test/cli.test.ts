@@ -23,11 +23,11 @@ for (const arg of ['--unknown', '--resume', '--reset']) {
   })
 }
 
-test('creates a session and validates limits at the prompt', async (t) => {
+test('validates the session limit and finishes a one-second session on the first poll', async (t) => {
   const cli = cliFixture(t, {
     replies: [['projects', { projects: [project, otherProject] }], ['status', status('0:10:00', false)],
       ['status', status('0:10:01', false)], ['notify']],
-    ticks: [() => cli.setTime(now + 5000)],
+    ticks: [() => cli.setTime(now + 1_000)],
     select({ message, choices }) {
       assert.equal(message, 'Select a Hubstaff project')
       assert.deepEqual(choices, [
@@ -54,6 +54,7 @@ test('creates a session and validates limits at the prompt', async (t) => {
   assert.deepEqual(saved.project, project)
   assert.equal(saved.limit, 1)
   assert.equal(saved.worked, 1)
+  assert.equal(saved.lastMonitoredAt, now + 1_000)
   assert.equal(saved.finished, true)
   assert.deepEqual(cli.progress, [
     `${project.name} | 0:00:00 / 0:00:01 | Remaining 0:00:01`,

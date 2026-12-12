@@ -16,7 +16,7 @@ Use macOS with Node.js 22.18 or later in the 22.x series, or Node.js 24 or later
 
 ## Design Decisions
 
-- Hubstaff reports a daily total in `tracked_today`. The first reading sets the baseline. On the same local day, count the change for the selected project. On a later day, add the new daily total. If the local date moves backward, set a fresh baseline. Skip time accounting when a status request crosses midnight.
+- Poll Hubstaff status once a second during monitoring. Hubstaff reports a daily total in `tracked_today`. The first reading sets the baseline. On the same local day, count the change for the selected project. On a later day, add the new daily total. If the local date moves backward, set a fresh baseline. Skip time accounting when a status request crosses midnight.
 - HubstaffCLI `stop` acts on the active timer. Just before stopping, confirm that the selected project is still active, tracking is on, and the session is at or above its limit. Check the timer status again after stopping.
 - A session expires after more than six hours without monitoring. Waiting for the selected project still refreshes `lastMonitoredAt` on each successful check. For older records without this field, use the session file's modification time.
 - Save the last configured project ID and limit in `last-session-settings.json` so they survive expiry and reset. The session lock protects both files. If the settings file is missing, save the settings from the most recently monitored record before removing any expired sessions. Reuse creates a fresh session with zero progress.

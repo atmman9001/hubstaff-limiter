@@ -25,7 +25,7 @@ From the repository folder, you can use `node work.ts` to run the command.
 3. If the session menu appears, choose **New session**. Select a project and enter a limit, such as `45s`, `90m`, or `2h30m15s`, or choose **Reuse last settings**.
 4. Start or resume the timer in Hubstaff. Keep the terminal open while the limiter monitors the project.
 
-The limiter counts tracked time for the selected project from its first reading. Progress carries across midnight, and the limiter waits when you switch to another project.
+The limiter checks Hubstaff once a second and counts tracked time for the selected project from its first reading. Progress carries across midnight, and the limiter waits when you switch to another project.
 
 **Reuse last settings** starts a fresh session at zero with the previous project and limit. The option appears when Hubstaff lists the project and the project has no open session.
 

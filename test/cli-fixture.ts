@@ -104,7 +104,7 @@ mock.module('node:timers/promises', {
   namedExports: {
     async *setInterval(delay: number) {
       assert.ok(current)
-      assert.equal(delay, 5000)
+      assert.equal(delay, 1_000)
       for (const tick of current.options.ticks ?? []) {
         if (tick === 'end') return
         tick()

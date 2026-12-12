@@ -277,7 +277,7 @@ async function main() {
   if (!session) return
 
   if (await checkLimit(session)) return
-  for await (const _ of setInterval(5_000)) {
+  for await (const _ of setInterval(1_000)) {
     if (await checkLimit(session)) return
   }
 }
