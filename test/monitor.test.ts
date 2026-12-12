@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test'
 import { cliFixture, day, expiry, now, otherProject, project, reachedMessage, session, status, type Options } from './cli-fixture.ts'
 
 function monitor(t: TestContext, saved: ReturnType<typeof session>, options: Options) {
-  const cli = cliFixture(t, { args: ['--resume'], select: ({ choices }) => choices[0].value, ...options })
+  const cli = cliFixture(t, { select: ({ choices }) => choices[0].value, ...options })
   cli.seed({ [project.id]: saved })
   return cli
 }

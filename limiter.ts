@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { setInterval } from 'node:timers/promises'
@@ -12,6 +12,7 @@ const run = promisify(execFile)
 const hubstaffPath = '/Applications/Hubstaff.app/Contents/MacOS/HubstaffCLI'
 const dataDir = join(homedir(), 'Library', 'Application Support', 'hubstaff-limiter')
 const sessionsPath = join(dataDir, 'sessions.json')
+const settingsPath = join(dataDir, 'last-session-settings.json')
 const sessionExpiryMs = 6 * 60 * 60 * 1000
 
 type Project = {
@@ -32,25 +33,31 @@ type Session = {
   finished?: boolean
 }
 type Sessions = Record<number, Session>
+type SessionSettings = { projectId: number; limit: number }
 
-function readSessions(): Sessions {
+function readJson<T>(path: string, fallback: T): T {
   try {
-    return JSON.parse(readFileSync(sessionsPath, 'utf8'))
+    return JSON.parse(readFileSync(path, 'utf8'))
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {}
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return fallback
     throw error
   }
 }
 
-function saveSessions(sessions: Sessions) {
-  const temporaryPath = `${sessionsPath}.tmp`
-  writeFileSync(temporaryPath, JSON.stringify(sessions, null, 2) + '\n', { mode: 0o600 })
-  renameSync(temporaryPath, sessionsPath)
+function saveJson(path: string, data: unknown) {
+  const temporaryPath = `${path}.tmp`
+  writeFileSync(temporaryPath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
+  renameSync(temporaryPath, path)
+}
+
+function rememberSettings({ project, limit }: Session) {
+  saveJson(settingsPath, { projectId: project.id, limit } satisfies SessionSettings)
 }
 
 function discardExpiredSessions(sessions: Sessions) {
   const cutoff = Date.now() - sessionExpiryMs
   let fileModifiedAt: number | undefined
+  let latest: Session | undefined
   let changed = false
   for (const session of Object.values(sessions)) {
     if (session.lastMonitoredAt === undefined) {
@@ -59,12 +66,15 @@ function discardExpiredSessions(sessions: Sessions) {
       session.lastMonitoredAt = fileModifiedAt
       changed = true
     }
+    if (!latest || session.lastMonitoredAt > latest.lastMonitoredAt) latest = session
     if (session.lastMonitoredAt < cutoff) {
       delete sessions[session.project.id]
       changed = true
     }
   }
-  if (changed) saveSessions(sessions)
+  // Keep the last known settings when upgrading a store with no saved settings yet.
+  if (latest && !existsSync(settingsPath)) rememberSettings(latest)
+  if (changed) saveJson(sessionsPath, sessions)
 }
 
 async function withSessions<T>(action: (sessions: Sessions) => T | Promise<T>): Promise<T> {
@@ -75,7 +85,7 @@ async function withSessions<T>(action: (sessions: Sessions) => T | Promise<T>): 
     const result = spawnSync('/usr/bin/lockf', ['-t', '15', '3'], { stdio: ['ignore', 'ignore', 'pipe', lock] })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error('Could not open session storage. Try again.')
-    const sessions = readSessions()
+    const sessions = readJson<Sessions>(sessionsPath, {})
     discardExpiredSessions(sessions)
     return await action(sessions)
   } finally {
@@ -118,7 +128,7 @@ async function observe(session: Session, sessions: Sessions) {
     session.last = { day, total }
   }
   session.lastMonitoredAt = checkedAt
-  saveSessions(sessions)
+  saveJson(sessionsPath, sessions)
   return matches ? status : undefined
 }
 
@@ -151,7 +161,7 @@ async function checkLimit(selected: Session) {
     }
 
     session.finished = true
-    saveSessions(sessions)
+    saveJson(sessionsPath, sessions)
     return 'reached'
   })
 
@@ -170,15 +180,36 @@ function projectLabel(project: Project) {
   return `${project.name} (${project.organization_name})`
 }
 
+function sessionLabel(session: Session) {
+  return `${projectLabel(session.project)} | ${formatTime(session.worked)} / ${formatTime(session.limit)}`
+}
+
 async function newSession() {
   const { projects }: { projects: Project[] } = JSON.parse(await hubstaff('projects'))
   if (!Array.isArray(projects) || projects.length === 0) throw new Error('No projects available in Hubstaff.')
 
-  const project = await select({
-    message: 'Select a Hubstaff project',
-    choices: projects.map((value) => ({ name: projectLabel(value), value })),
+  const settings = await withSessions((sessions) => {
+    const previous = readJson<SessionSettings | undefined>(settingsPath, undefined)
+    const existing = previous && sessions[previous.projectId]
+    if (existing && !existing.finished) return
+    return previous
   })
-  const limit = parseLimit(await input({
+  const lastProject = projects.find(({ id }) => id === settings?.projectId)
+  const choices: { name: string; value: { project: Project; limit?: number } }[] = projects.map((project) => ({
+    name: projectLabel(project), value: { project },
+  }))
+  if (settings && lastProject) {
+    choices.unshift({
+      name: `Reuse last settings | ${projectLabel(lastProject)} | ${formatTime(settings.limit)}`,
+      value: { project: lastProject, limit: settings.limit },
+    })
+  }
+
+  const { project, limit: savedLimit } = await select({
+    message: 'Select a Hubstaff project',
+    choices,
+  })
+  const limit = savedLimit ?? parseLimit(await input({
     message: 'Session limit',
     validate(value) {
       const seconds = parseLimit(value)
@@ -189,49 +220,61 @@ async function newSession() {
   return withSessions((sessions) => {
     const existing = sessions[project.id]
     if (existing && !existing.finished) {
-      throw new Error('This project already has an open session. Use --resume to continue it or --reset to clear it.')
+      throw new Error('This project already has an open session. Select it from the session menu to continue or reset it.')
     }
     const session: Session = { id: randomUUID(), project, limit, worked: 0, lastMonitoredAt: Date.now() }
+    rememberSettings(session)
     sessions[project.id] = session
-    saveSessions(sessions)
+    saveJson(sessionsPath, sessions)
     return session
   })
 }
 
-async function selectSession(savedSessions: Session[], reset: boolean) {
-  const sessions = savedSessions.filter((session) => reset || !session.finished)
-  if (sessions.length === 0) {
-    console.log(reset ? 'No saved sessions.' : 'No sessions to resume.')
-    return
-  }
-  return select({
-    message: reset ? 'Select a session to reset' : 'Select a session to resume',
-    choices: sessions.map((value) => ({
-      name: `${projectLabel(value.project)} | ${formatTime(value.worked)} / ${formatTime(value.limit)}`,
-      value,
-    })),
+async function resetSession(session: Session) {
+  await withSessions((sessions) => {
+    if (sessions[session.project.id]?.id !== session.id) throw new Error('The session has changed. Run the command again.')
+    delete sessions[session.project.id]
+    saveJson(sessionsPath, sessions)
   })
+  console.log(`Session for “${session.project.name}” cleared.`)
+}
+
+async function selectOrCreateSession() {
+  for (;;) {
+    const sessions = await withSessions((saved) => Object.values(saved).filter((session) => !session.finished))
+    if (sessions.length === 0) return newSession()
+
+    const session = await select<Session | 'new'>({
+      message: 'Select a session',
+      choices: [
+        ...sessions.map((value) => ({ name: sessionLabel(value), value })),
+        { name: 'New session', value: 'new' },
+      ],
+    })
+    if (session === 'new') return newSession()
+
+    const action = await select({
+      message: sessionLabel(session),
+      choices: [
+        { name: 'Continue', value: 'continue' },
+        { name: 'Reset', value: 'reset' },
+        { name: 'Back', value: 'back' },
+      ],
+    })
+    if (action === 'continue') return session
+    if (action === 'reset') {
+      await resetSession(session)
+      return
+    }
+  }
 }
 
 async function main() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Run hubstaff-limiter in an interactive terminal.')
-  const [mode, ...extra] = process.argv.slice(2)
-  if (extra.length || (mode && mode !== '--resume' && mode !== '--reset')) {
-    throw new Error('Usage: hubstaff-limiter [--resume | --reset]')
-  }
+  if (process.argv.length > 2) throw new Error('Usage: hubstaff-limiter')
 
-  const savedSessions = await withSessions((sessions) => Object.values(sessions))
-  const session = mode ? await selectSession(savedSessions, mode === '--reset') : await newSession()
+  const session = await selectOrCreateSession()
   if (!session) return
-  if (mode === '--reset') {
-    await withSessions((sessions) => {
-      if (sessions[session.project.id]?.id !== session.id) throw new Error('The session has changed. Run the command again.')
-      delete sessions[session.project.id]
-      saveSessions(sessions)
-    })
-    console.log(`Session for “${session.project.name}” cleared.`)
-    return
-  }
 
   if (await checkLimit(session)) return
   for await (const _ of setInterval(5_000)) {

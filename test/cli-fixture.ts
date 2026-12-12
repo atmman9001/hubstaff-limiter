@@ -48,6 +48,7 @@ const hubstaffPath = '/Applications/Hubstaff.app/Contents/MacOS/HubstaffCLI'
 const home = mkdtempSync(join(tmpdir(), 'hubstaff-limiter-test-'))
 const dataDir = join(home, 'Library', 'Application Support', 'hubstaff-limiter')
 const sessionsPath = join(dataDir, 'sessions.json')
+const settingsPath = join(dataDir, 'last-session-settings.json')
 let current: { options: Options; replies: Reply[]; lockDescriptors: number[] } | undefined
 after(() => rmSync(home, { recursive: true, force: true }))
 
@@ -165,6 +166,7 @@ export function cliFixture(t: TestContext, options: Options = {}) {
   return {
     dataDir,
     sessionsPath,
+    settingsPath,
     log,
     error,
     progress,

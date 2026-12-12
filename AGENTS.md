@@ -4,7 +4,7 @@
 
 - `work.ts` starts the CLI. `limiter.ts` handles prompts, session storage, HubstaffCLI calls, and notifications. `time.ts` parses and formats durations. Automated tests live in `test/`.
 - `package.json` defines the command and its Node.js requirements. `package-lock.json` pins dependencies.
-- Session data lives in `~/Library/Application Support/hubstaff-limiter/sessions.json`. Keep personal session data and temporary test fixtures outside the repository.
+- The CLI stores `sessions.json` and `last-session-settings.json` in `~/Library/Application Support/hubstaff-limiter/`. Keep personal session data and temporary test fixtures outside the repository.
 
 ## Local Development
 
@@ -12,13 +12,14 @@ Use macOS with Node.js 22.18 or later in the 22.x series, or Node.js 24 or later
 
 - `npm ci` installs the locked dependencies.
 - `node --check work.ts` checks syntax. Node.js runs the TypeScript source directly.
-- `npm link` installs the command on your PATH. Run `hubstaff-limiter` to create a session, `hubstaff-limiter --resume` to continue one, or `hubstaff-limiter --reset` to clear a selected session.
+- `npm link` installs the command on your PATH. Run `hubstaff-limiter` to create a session or to continue or reset an open one from the menu.
 
 ## Design Decisions
 
 - Hubstaff reports a daily total in `tracked_today`. The first reading sets the baseline. On the same local day, count the change for the selected project. On a later day, add the new daily total. If the local date moves backward, set a fresh baseline. Skip time accounting when a status request crosses midnight.
 - HubstaffCLI `stop` acts on the active timer. Just before stopping, confirm that the selected project is still active, tracking is on, and the session is at or above its limit. Check the timer status again after stopping.
 - A session expires after more than six hours without monitoring. Waiting for the selected project still refreshes `lastMonitoredAt` on each successful check. For older records without this field, use the session file's modification time.
+- Save the last configured project ID and limit in `last-session-settings.json` so they survive expiry and reset. The session lock protects both files. If the settings file is missing, save the settings from the most recently monitored record before removing any expired sessions. Reuse creates a fresh session with zero progress.
 
 ## Coding Style
 

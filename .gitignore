@@ -5,3 +5,6 @@ node_modules/
 /sessions.json
 /sessions.json.tmp
 /sessions.lock
+/last-session-settings.json
+/last-session-settings.json.tmp
+/docs/
