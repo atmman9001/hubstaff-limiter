@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --experimental-test-module-mocks --test test/*.test.ts",
+    "test:coverage": "node --experimental-test-module-mocks --test --experimental-test-coverage --test-coverage-include=work.ts --test-coverage-include=limiter.ts --test-coverage-include=time.ts --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 test/*.test.ts"
+  },
   "engines": {
     "node": "^22.18.0 || >=24.0.0"
   },
