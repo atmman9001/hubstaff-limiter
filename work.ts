@@ -74,7 +74,7 @@ async function withSessions<T>(action: (sessions: Sessions) => T | Promise<T>): 
     // macOS lockf locks the inherited file descriptor until this process closes it.
     const result = spawnSync('/usr/bin/lockf', ['-t', '15', '3'], { stdio: ['ignore', 'ignore', 'pipe', lock] })
     if (result.error) throw result.error
-    if (result.status !== 0) throw new Error('Не удалось открыть журнал сессий. Повторите команду.')
+    if (result.status !== 0) throw new Error('Could not open session storage. Try again.')
     const sessions = readSessions()
     discardExpiredSessions(sessions)
     return await action(sessions)
@@ -91,19 +91,22 @@ async function hubstaff(command: 'projects' | 'status' | 'stop') {
 async function getStatus(): Promise<Status> {
   const status: Status = JSON.parse(await hubstaff('status'))
   if (typeof status.tracking !== 'boolean' || (status.tracking && !Number.isSafeInteger(status.active_project?.id))) {
-    throw new Error('HubstaffCLI вернул неполный статус таймера.')
+    throw new Error('HubstaffCLI returned an incomplete timer status.')
   }
   return status
 }
 
 function parseLimit(value: string) {
-  const match = /^(?:(\d+)h)?(?:(\d+)m)?$/.exec(value.trim())
-  return match ? Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 : NaN
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value.trim())
+  if (!match) return NaN
+
+  const [, hours = '0', minutes = '0', seconds = '0'] = match
+  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
 
 function trackedToday(project: ActiveProject) {
   const match = /^(\d+):([0-5]\d):([0-5]\d)$/.exec(project.tracked_today)
-  if (!match) throw new Error('HubstaffCLI не вернул дневное время выбранного проекта.')
+  if (!match) throw new Error('HubstaffCLI returned no daily tracked time for the selected project.')
   const [, hours, minutes, seconds] = match
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
@@ -150,11 +153,11 @@ async function checkLimit(selected: Session) {
     const status = await observe(session, sessions)
     const progress = `${formatTime(session.worked)} / ${formatTime(session.limit)}`
     if (!status) {
-      process.stdout.write(`\r\x1b[2K${project.name} | ${progress} | Ожидание проекта в Hubstaff`)
+      process.stdout.write(`\r\x1b[2K${project.name} | ${progress} | Waiting for the project in Hubstaff`)
       return 'watching'
     }
     const remaining = Math.max(0, session.limit - session.worked)
-    process.stdout.write(`\r\x1b[2K${project.name} | ${progress} | Осталось ${formatTime(remaining)}`)
+    process.stdout.write(`\r\x1b[2K${project.name} | ${progress} | Remaining ${formatTime(remaining)}`)
     if (remaining > 0) return 'watching'
 
     if (status.tracking) {
@@ -164,7 +167,7 @@ async function checkLimit(selected: Session) {
       if (current.tracking) {
         await hubstaff('stop')
         const afterStop = await observe(session, sessions)
-        if (afterStop?.tracking) throw new Error('Hubstaff не остановил таймер выбранного проекта.')
+        if (afterStop?.tracking) throw new Error('Hubstaff failed to stop the timer for the selected project.')
       }
     }
 
@@ -173,9 +176,9 @@ async function checkLimit(selected: Session) {
     return 'reached'
   })
 
-  if (result === 'removed') console.log('\nСессия удалена. Мониторинг завершён.')
+  if (result === 'removed') console.log('\nSession removed. Monitoring ended.')
   if (result === 'reached') {
-    const message = `Лимит сессии проекта «${selected.project.name}» достигнут.`
+    const message = `Session limit reached for “${selected.project.name}”.`
     console.log(`\n${message}`)
     await run('/usr/bin/osascript', [
       '-e', 'on run argv\n  display notification (item 1 of argv) with title "Hubstaff"\nend run', message,
@@ -190,24 +193,24 @@ function projectLabel(project: Project) {
 
 async function newSession() {
   const { projects }: { projects: Project[] } = JSON.parse(await hubstaff('projects'))
-  if (!Array.isArray(projects) || projects.length === 0) throw new Error('В Hubstaff нет доступных проектов.')
+  if (!Array.isArray(projects) || projects.length === 0) throw new Error('No projects available in Hubstaff.')
 
   const project = await select({
-    message: 'Выберите проект Hubstaff',
+    message: 'Select a Hubstaff project',
     choices: projects.map((value) => ({ name: projectLabel(value), value })),
   })
   const limit = parseLimit(await input({
-    message: 'Лимит сессии',
+    message: 'Session limit',
     validate(value) {
       const seconds = parseLimit(value)
-      return (Number.isSafeInteger(seconds) && seconds > 0) || 'Введите время, например 5h, 90m или 2h30m.'
+      return (Number.isSafeInteger(seconds) && seconds > 0) || 'Enter a duration such as 45s, 90m, or 2h30m15s.'
     },
   }))
 
   return withSessions((sessions) => {
     const existing = sessions[project.id]
     if (existing && !existing.finished) {
-      throw new Error('У проекта уже есть сессия. Возобновите её через --resume или сбросьте через --reset.')
+      throw new Error('This project already has an open session. Use --resume to continue it or --reset to clear it.')
     }
     const session: Session = { id: randomUUID(), project, limit, worked: 0, lastMonitoredAt: Date.now() }
     sessions[project.id] = session
@@ -219,11 +222,11 @@ async function newSession() {
 async function selectSession(savedSessions: Session[], reset: boolean) {
   const sessions = savedSessions.filter((session) => reset || !session.finished)
   if (sessions.length === 0) {
-    console.log(reset ? 'Нет сохранённых сессий.' : 'Нет сессий для возобновления.')
+    console.log(reset ? 'No saved sessions.' : 'No sessions to resume.')
     return
   }
   return select({
-    message: reset ? 'Выберите сессию для сброса' : 'Выберите сессию для возобновления',
+    message: reset ? 'Select a session to reset' : 'Select a session to resume',
     choices: sessions.map((value) => ({
       name: `${projectLabel(value.project)} | ${formatTime(value.worked)} / ${formatTime(value.limit)}`,
       value,
@@ -232,10 +235,10 @@ async function selectSession(savedSessions: Session[], reset: boolean) {
 }
 
 async function main() {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Запустите hubstaff-limiter в открытом терминале.')
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Run hubstaff-limiter in an interactive terminal.')
   const [mode, ...extra] = process.argv.slice(2)
   if (extra.length || (mode && mode !== '--resume' && mode !== '--reset')) {
-    throw new Error('Использование hubstaff-limiter [--resume | --reset]')
+    throw new Error('Usage: hubstaff-limiter [--resume | --reset]')
   }
 
   const savedSessions = await withSessions((sessions) => Object.values(sessions))
@@ -243,11 +246,11 @@ async function main() {
   if (!session) return
   if (mode === '--reset') {
     await withSessions((sessions) => {
-      if (sessions[session.project.id]?.id !== session.id) throw new Error('Сессия уже изменилась. Повторите команду.')
+      if (sessions[session.project.id]?.id !== session.id) throw new Error('The session has changed. Run the command again.')
       delete sessions[session.project.id]
       saveSessions(sessions)
     })
-    console.log(`Сессия проекта «${session.project.name}» сброшена.`)
+    console.log(`Session for “${session.project.name}” cleared.`)
     return
   }
 
