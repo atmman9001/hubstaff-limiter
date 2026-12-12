@@ -1,0 +1,15 @@
+{
+  "name": "hubstaff-local-limit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || >=24.0.0"
+  },
+  "bin": {
+    "hubstaff-limiter": "./work.ts"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^8.8.2"
+  }
+}
